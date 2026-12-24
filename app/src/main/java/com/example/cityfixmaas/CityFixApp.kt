@@ -10,8 +10,8 @@ import com.example.cityfixmaas.worker.TicketCheckWorker
 import kotlinx.coroutines.MainScope
 
 class CityFixApp : Application() {
-    /** Real Firebase data; set USE_FIREBASE = false to try screens with the in-memory fakes. */
-    val container: AppContainer by lazy { if (USE_FIREBASE) FirebaseAppContainer(this) else FakeAppContainer() }
+    /** Real Firebase data, or data in memory (demo mode) when the app was built without google-services.json. */
+    val container: AppContainer by lazy { if (BuildConfig.USE_FIREBASE) FirebaseAppContainer(this) else FakeAppContainer() }
 
     /** The automatic close after 5 days and the 24 h reminder (other notifications arrive as push). */
     val watcher by lazy { TicketWatcher(this, container) }
@@ -19,11 +19,7 @@ class CityFixApp : Application() {
     override fun onCreate() {
         super.onCreate()
         watcher.start(MainScope()) // lives as long as the app process
-        if (USE_FIREBASE) PushRegistration.start(MainScope(), container.auth.session)
+        if (BuildConfig.USE_FIREBASE) PushRegistration.start(MainScope(), container.auth.session)
         TicketCheckWorker.schedule(this)
-    }
-
-    companion object {
-        const val USE_FIREBASE = true
     }
 }

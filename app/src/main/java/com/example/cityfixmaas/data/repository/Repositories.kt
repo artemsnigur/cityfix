@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 // The contract between UI and backend. ViewModels depend on these interfaces only, never on
-// Firebase. Change a signature only after both of us agree (PROJECT_PLAN.md, section 6).
+// Firebase. Change a signature only after both of us agree.
 //
 // Conventions:
 // - observeX(): a Flow that emits the current value and every later change (Firestore listeners).

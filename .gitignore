@@ -18,3 +18,7 @@ local.properties
 # IDE settings differ per machine; Android Studio regenerates them
 .idea/
 docs/report.html
+
+# Your own Firebase configuration
+google-services.json
+firestore-debug.log

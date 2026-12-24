@@ -61,7 +61,7 @@ interface AppContainer {
     val location: LocationProvider
 }
 
-/** In-memory data, handy for trying screens without Firebase (CityFixApp.USE_FIREBASE = false). */
+/** Demo mode: data in memory, used when the app is built without google-services.json. */
 class FakeAppContainer : AppContainer {
     private val backend = FakeBackend()
 

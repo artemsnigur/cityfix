@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.google.services)
+    alias(libs.plugins.google.services) apply false
     alias(libs.plugins.kotlin.serialization)
+}
+
+// With a Firebase configuration the app talks to that project. Without one it runs in demo mode
+// with data in memory, so it can be built and tried right after cloning.
+val useFirebase = file("google-services.json").exists()
+if (useFirebase) apply(plugin = libs.plugins.google.services.get().pluginId)
+
+/** Web app address of the relay (server/relay): `relayUrl=...` in local.properties. */
+val relayUrl = Properties().run {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    getProperty("relayUrl", "")
 }
 
 android {
@@ -17,6 +30,9 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("boolean", "USE_FIREBASE", "$useFirebase")
+        buildConfigField("String", "RELAY_URL", "\"$relayUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -34,6 +50,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

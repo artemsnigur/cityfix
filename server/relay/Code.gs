@@ -12,7 +12,7 @@
  * Deploy: Deploy > New deployment > Web app, Execute as "Me", access "Anyone".
  * After editing: Deploy > Manage deployments > Edit > Version "New version" (same URL).
  */
-const PROJECT_ID = 'cityfix-8f70e';
+const PROJECT_ID = 'your-firebase-project-id';
 const CODE_MINUTES = 10;
 const VIDEO_FOLDER = 'CityFix videos';
 

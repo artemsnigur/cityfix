@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.cityfixmaas.data.relay.Relay
 import androidx.core.content.edit
 import com.google.firebase.firestore.FieldValue
-import com.example.cityfixmaas.data.AppConfig
 import com.google.firebase.auth.FirebaseUser
 import android.content.Context
 import android.net.Uri
@@ -20,6 +19,7 @@ import com.example.cityfixmaas.data.model.UserRole
 import com.example.cityfixmaas.data.repository.AuthRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.firestore.toObject
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +40,7 @@ import kotlinx.coroutines.withContext
 class FirebaseAuthRepository(
     private val context: Context,
     private val auth: FirebaseAuth,
-    db: FirebaseFirestore,
+    private val db: FirebaseFirestore,
     scope: CoroutineScope,
 ) : AuthRepository {
 
@@ -73,7 +73,7 @@ class FirebaseAuthRepository(
      * its screens before that.
      */
     private fun signedInUid() = combine(firebaseUser(), codeConfirmed) { user, confirmed ->
-        user?.takeIf { it.emailConfirmed() && (it.isExempt() || it.uid in confirmed) }?.uid
+        user?.takeIf { it.isEmailVerified && it.uid in confirmed }?.uid
     }
 
     private fun firebaseUser() = callbackFlow {
@@ -89,13 +89,12 @@ class FirebaseAuthRepository(
      */
     override suspend fun signIn(email: String, password: String): Result<Boolean> = runCatching {
         val user = auth.signInWithEmailAndPassword(email.trim(), password).await().user!!
-        if (!user.emailConfirmed()) {
+        if (!user.isEmailVerified) {
             // Firebase limits how often it sends these emails; the earlier link still works then.
             runCatching { user.sendEmailVerification().await() }
             auth.signOut()
             throw IllegalStateException("Confirm your email first: open the link we sent to ${user.email}")
         }
-        if (user.isExempt()) return@runCatching false
         try {
             Relay.call("sendCode", JSONObject())
         } catch (e: Exception) {
@@ -118,9 +117,6 @@ class FirebaseAuthRepository(
         codePrefs.edit { putStringSet(KEY_CONFIRMED, codeConfirmed.value) }
     }
 
-    private fun FirebaseUser.isExempt() = email in AppConfig.EMAIL_CONFIRMATION_EXEMPT
-    private fun FirebaseUser.emailConfirmed() = isEmailVerified || isExempt()
-
     override suspend fun registerCitizen(form: RegistrationForm): Result<Unit> = runCatching {
         register(form, UserRole.CITIZEN, AccountStatus.PENDING)
     }
@@ -132,22 +128,13 @@ class FirebaseAuthRepository(
     /**
      * The form is already checked by RegisterViewModel (ui/auth/Validation).
      * 1. Create the Firebase Auth account (this also signs in).
-     * 2. Make sure no other user with this role has the same NIF; if one does, delete the new
-     *    account again. 3. Save the profile in users/{uid}. 4. Send the confirmation email and
-     *    sign out: the first sign-in works after the link is opened.
+     * 2. Save the profile in users/{uid} together with nifs/{role}_{nif}. The security rules refuse
+     *    the second account with the same role and NIF; the new account is then deleted again.
+     * 3. Send the confirmation email and sign out: the first sign-in works after the link is opened.
      */
     private suspend fun register(form: RegistrationForm, role: UserRole, status: AccountStatus) {
         val email = form.email.trim().lowercase()
         val account = auth.createUserWithEmailAndPassword(email, form.password).await().user!!
-
-        val sameNif = users
-            .whereEqualTo("role", role.name)
-            .whereEqualTo("nif", form.nif.trim())
-            .get().await()
-        if (!sameNif.isEmpty) {
-            account.delete().await()
-            throw IllegalArgumentException("This NIF is already registered")
-        }
 
         val photo = form.photoUri?.let { toBase64(it) }
         val user = User(
@@ -163,11 +150,18 @@ class FirebaseAuthRepository(
             impactDetectionEnabled = form.impactDetectionEnabled,
             createdAt = System.currentTimeMillis(),
         )
-        users.document(user.id).set(user).await()
-        if (!account.emailConfirmed()) {
-            runCatching { account.sendEmailVerification().await() } // if Firebase refuses now, signing in sends it again
-            auth.signOut()
+        try {
+            db.batch()
+                .set(db.collection("nifs").document("${role.name}_${user.nif}"), mapOf("uid" to user.id))
+                .set(users.document(user.id), user)
+                .commit().await()
+        } catch (e: FirebaseFirestoreException) {
+            account.delete().await()
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+            throw IllegalArgumentException("This NIF is already registered")
         }
+        runCatching { account.sendEmailVerification().await() } // if Firebase refuses now, signing in sends it again
+        auth.signOut()
     }
 
     override suspend fun sendPasswordReset(email: String): Result<Unit> = runCatching {

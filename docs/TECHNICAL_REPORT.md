@@ -2,10 +2,15 @@
 
 **Mobile Architectures** · Bachelor in Informatics Engineering · Coimbra Institute of Engineering (ISEC) · 2026/27
 
-**Authors:** Musa Baba Akanya (a2026109854) · Artem Snigur (a2026122037)
+**Authors:** Musa Baba Akanya · Artem Snigur
 
 **Repository:** Android project `CityFix` (Kotlin, Jetpack Compose) with Firebase Authentication, Cloud Firestore,
 Firebase Cloud Messaging and a small Google Apps Script relay (`server/relay`).
+
+> This is the report as handed in on 22 November 2026. Three things have changed in the code since then: the app
+> also runs without Firebase (demo mode), roles are enforced by `firestore.rules` and no longer only by the app, and
+> tax numbers (NIF) are unique through the `nifs` collection. The Firebase project of the course is closed, so the
+> tests and demo accounts that used it were removed.
 
 ---
 
@@ -309,14 +314,3 @@ production system the same three functions would be Cloud Functions and Cloud St
    was made offline and synced later.
 7. **Accessibility audit** with TalkBack and the Accessibility Scanner, and UI tests with Compose testing.
 
----
-
-## 14. Demo accounts
-
-| Role | Email | Note |
-|---|---|---|
-| Operator | `operator@cm-coimbra.pt` | demo address, skips the email steps |
-| Citizen (active) | `rui.demo@example.com` | has tickets in every state |
-| Citizen (pending) | `joana.demo@example.com` | waiting for activation |
-
-The password of the demo accounts is given to the teachers at the defense.

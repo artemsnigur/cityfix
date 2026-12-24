@@ -1,27 +1,124 @@
 rules_version = '2';
 
-// Simple rules: anyone may read categories, public tickets and their photos (anonymous mode);
-// everything else needs a signed-in user. Paste into Firebase console → Firestore → Rules.
+// Who may read and write what. Tests: firestore-tests/.
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ---- Who is asking ----
+
+    function uid() { return request.auth.uid; }
+    function me() { return get(/databases/$(database)/documents/users/$(uid())).data; }
+
+    // Signed in, email confirmed and the profile activated.
+    function isActive() {
+      return request.auth != null && request.auth.token.email_verified == true && me().status == 'ACTIVE';
+    }
+    function isOperator() { return isActive() && me().role == 'OPERATOR'; }
+
+    // The ticket as it will be after this write, so one batch can create a ticket and its history.
+    function ticketAfter(id) { return getAfter(/databases/$(database)/documents/tickets/$(id)).data; }
+    function isParticipant(ticket) { return ticket.authorId == uid() || uid() in ticket.followerIds; }
+    function worksOn(id) { return isActive() && (isParticipant(ticketAfter(id)) || isOperator()); }
+
+    function changesOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // ---- Profiles: phone, NIF and address are personal data ----
+
+    match /users/{userId} {
+      allow read: if request.auth != null && (userId == uid() || isOperator());
+
+      allow create: if request.auth != null && userId == uid()
+        && request.resource.data.email == request.auth.token.email
+        && ((request.resource.data.role == 'CITIZEN' && request.resource.data.status == 'PENDING')
+          || (request.resource.data.role == 'OPERATOR' && request.resource.data.status == 'ACTIVE'
+            && request.auth.token.email.matches('.+@cm-coimbra[.]pt')))
+        && getAfter(/databases/$(database)/documents/nifs/$(request.resource.data.role + '_' + request.resource.data.nif)).data.uid == uid();
+
+      // Users edit their contact details; operators activate citizens. Nobody changes a role.
+      allow update: if request.auth != null
+        && ((userId == uid() && changesOnly(['phone', 'photoBase64', 'impactDetectionEnabled', 'fcmToken']))
+          || (isOperator() && changesOnly(['status']) && request.resource.data.status == 'ACTIVE'));
+    }
+
+    // One document per role and tax number. Creating it twice is an update, which is refused,
+    // so two accounts can never share a number.
+    match /nifs/{id} {
+      allow create: if request.auth != null && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == uid();
+    }
+
     match /categories/{id} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow create, update: if isOperator();
     }
 
-    match /publicTickets/{id} {
+    // ---- Tickets ----
+
+    function sameState() { return request.resource.data.lifecycleState == resource.data.lifecycleState; }
+    function moves(from, to) {
+      return resource.data.lifecycleState == from && request.resource.data.lifecycleState in to;
+    }
+    function resolvedMoreThan5DaysAgo() {
+      return request.time.toMillis() - resource.data.resolvedAt > 5 * 24 * 3600 * 1000;
+    }
+    function operatorStep() {
+      return sameState()
+        || moves('OPEN', ['INFORMATION_REQUEST', 'IN_RESOLUTION'])
+        || moves('INFORMATION_REQUEST', ['OPEN', 'IN_RESOLUTION'])
+        || moves('IN_RESOLUTION', ['RESOLVED'])
+        || moves('RESOLVED', ['CLOSED']);
+    }
+    function citizenStep() {
+      return sameState()
+        || moves('OPEN', ['INFORMATION_REQUEST'])
+        || (moves('RESOLVED', ['OPEN']) && !resolvedMoreThan5DaysAgo())
+        || (moves('RESOLVED', ['CLOSED']) && resolvedMoreThan5DaysAgo());
+    }
+
+    match /tickets/{ticketId} {
+      // Every active citizen can read tickets: the app looks for the same problem within 10 m
+      // before it opens a new one. Tickets hold the author's id, but no name or contact.
+      allow read: if isActive();
+
+      allow create: if isActive() && request.resource.data.authorId == uid()
+        && request.resource.data.lifecycleState == 'OPEN' && request.resource.data.followerIds == [];
+
+      allow update: if isActive() && resource.data.lifecycleState != 'CLOSED' && (
+        (isOperator() && operatorStep()
+          && changesOnly(['lifecycleState', 'updatedAt', 'resolvedAt', 'media', 'operatorNearbyAt']))
+        || (isParticipant(resource.data) && citizenStep()
+          && changesOnly(['lifecycleState', 'updatedAt', 'resolvedAt', 'media']))
+        // Another citizen reports the same problem: they add their photos and themselves.
+        || (sameState() && changesOnly(['media', 'followerIds'])
+          && request.resource.data.followerIds == resource.data.followerIds.concat([uid()])));
+
+      match /history/{id} {
+        allow read: if worksOn(ticketId);
+        allow create: if worksOn(ticketId) && request.resource.data.byUid == uid();
+      }
+
+      match /messages/{id} {
+        allow read: if worksOn(ticketId);
+        allow create: if worksOn(ticketId) && request.resource.data.senderUid == uid()
+          && request.resource.data.senderRole == me().role;
+      }
+
+      match /media/{id} {
+        // Photos of public tickets are visible without an account.
+        allow read: if exists(/databases/$(database)/documents/publicTickets/$(ticketId)) || worksOn(ticketId);
+        allow create, update: if worksOn(ticketId);
+      }
+    }
+
+    // Copies for visitors without an account. The list of fields keeps the author out.
+    match /publicTickets/{ticketId} {
       allow read: if true;
-      allow write: if request.auth != null;
-    }
-
-    // Photos of public tickets are visible to anonymous users too.
-    match /tickets/{ticketId}/media/{mediaId} {
-      allow read: if exists(/databases/$(database)/documents/publicTickets/$(ticketId));
-    }
-
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+      allow create: if worksOn(ticketId) && request.resource.data.keys().hasOnly(['id', 'categoryId',
+        'incidentType', 'lifecycleState', 'thumbnailBase64', 'approxLocation', 'createdAt', 'resolvedAt']);
+      allow update: if worksOn(ticketId) && changesOnly(['lifecycleState', 'resolvedAt', 'thumbnailBase64'])
+        && request.resource.data.lifecycleState == ticketAfter(ticketId).lifecycleState;
     }
   }
 }
