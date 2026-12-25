@@ -90,7 +90,8 @@ More detail: [technical report](docs/TECHNICAL_REPORT.md).
 cd firestore-tests && npm install && npm test    # access rules, in the Firestore emulator
 ```
 
-The second command needs the [Firebase CLI](https://firebase.google.com/docs/cli) and Java 21.
+The second command needs the [Firebase CLI](https://firebase.google.com/docs/cli) and Java 25,
+which its current version requires.
 
 ## Known limits
 
